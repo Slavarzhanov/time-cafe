@@ -50,7 +50,7 @@ jobs:
       - name: test
         run: go test ./... -race -count=1
 
-  lint:
+    lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,3 +63,4 @@ jobs:
       - uses: golangci/golangci-lint-action@v6
         with:
           version: latest
+          install-mode: goinstall
