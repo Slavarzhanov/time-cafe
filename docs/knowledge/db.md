@@ -19,7 +19,10 @@ DDL: точные колонки всегда смотри в миграциях
 
 | Объект | Назначение | Замечание |
 |---|---|---|
-| `users` | учётные записи администраторов | `login UNIQUE`, `role` = `admin`/`manager` |
+| `roles` | справочник ролей | `admin`, `manager`; заполняется миграцией |
+| `professions` | профессии сотрудников | справочник для кадров |
+| `employees` | кадры | в систему не входят, только для смен, отчётов и подписи |
+| `users` | учётные записи | `login UNIQUE`, `role_id`, `employee_id NOT NULL` |
 | `guests` | гости | история и скидка должны быть здесь |
 | `cards` | карты | сейчас есть постоянная `guest_id` — противоречит ТЗ |
 | `tariffs` | тарифы | целевая модель — `rooms` |
@@ -42,7 +45,7 @@ DDL: точные колонки всегда смотри в миграциях
 | `payments` | новая: `visit_id`, `method`, `amount`, `receipt_number`, `created_by` |
 | `shifts` | `opened_at`, `closed_at`, `opened_by`, `closed_by`; запрет закрытия с активными визитами |
 | `reservations` | `guest_id`, `room_id`, интервал, `status`; запрет пересечений |
-| `users`, `roles`, `employees`, `professions` | учётные записи отдельно от кадров |
+| `users`, `roles`, `employees`, `professions` | учётные записи отдельно от кадров — **сделано в DB-1** |
 | `audit_log`, `settings` | остаются |
 
 ## 4. Известные расхождения и блокеры
@@ -55,14 +58,13 @@ DDL: точные колонки всегда смотри в миграциях
    с D8 (цена за час, `min_minutes`, `rounding_minutes` у комнаты).
 4. **Разные схемы.** `000001` работает в `public`, а ERD и `checks.sql` — в
    `timecafeschema`. Нужно выбрать `public` и убрать префикс.
-5. **`00002_init_sql_test.sql` не запускается:**
-   - `UNIQUE (role_name) INCLUDE(role_name)` — колонка дважды в индексе (`:117-118`);
-   - `UNIQUE (user_employee_id) INCLUDE(user_employee_id)` — то же (`:130-131`);
+5. **`00002_init_sql_test.sql` не запускается раннером:**
    - нет `CREATE SCHEMA timecafeschema`;
+   - `BEGIN`/`END` внутри — транзакцией управляет раннер;
+   - `shifts.shift_end NOT NULL` не даёт открыть смену (`:86`);
    - справочник `statuses` пуст;
-   - `shifts.shift_end NOT NULL` не даёт открыть смену (`:81`);
-   - `users.user_login` без `UNIQUE` (`:124`);
-   - опечатки `extrasevice`, `exrtaservice`, `quontity` (`:138-140`).
+   - id — `integer`, а не `BIGINT` (О-10);
+   - все FK помечены `NOT VALID` (Г.1 п. 7).
 6. **`checks.sql` не применяется раннером.** Его нужно либо запускать вручную,
    либо перенести в отдельную миграцию.
 7. **Скидка на карте.** В ERD `discounts` висит на `cards` (`:22`), а по ТЗ

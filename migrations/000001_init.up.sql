@@ -8,17 +8,47 @@
 -- Нужен для EXCLUDE-ограничения по guest_id в таблице visits.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
+-- Роли и учётные записи -------------------------------------------------------
+
+CREATE TABLE roles (
+    id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE CHECK (btrim(name) <> '')
+);
+
+-- Роли системы. «Сотрудник» и «гость» пользователями не являются (ТЗ 3.3).
+INSERT INTO roles (name) VALUES ('admin'), ('manager');
+
+CREATE TABLE professions (
+    id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE CHECK (btrim(name) <> '')
+);
+
+-- Кадры: справочник сотрудников, в систему не входят (ТЗ 3.3).
+CREATE TABLE employees (
+    id            BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    surname       TEXT        NOT NULL CHECK (btrim(surname) <> ''),
+    name          TEXT        NOT NULL CHECK (btrim(name) <> ''),
+    patronymic    TEXT,
+    profession_id BIGINT      REFERENCES professions (id) ON DELETE SET NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX employees_profession_id_idx ON employees (profession_id);
+
+-- Учётная запись ссылается на сотрудника (Ф-07) и на роль (Ф-03).
 CREATE TABLE users (
-    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    login         TEXT        NOT NULL UNIQUE,
+    id            BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    login         TEXT        NOT NULL UNIQUE
+                              CHECK (login ~ '^[A-Za-z0-9_.-]{3,32}$'),
     password_hash TEXT        NOT NULL,
-    full_name     TEXT        NOT NULL DEFAULT '',
-    -- admin: полный доступ, manager: рабочее место администратора без настроек
-    role          TEXT        NOT NULL DEFAULT 'manager'
-                              CHECK (role IN ('admin', 'manager')),
+    employee_id   BIGINT      NOT NULL REFERENCES employees (id) ON DELETE CASCADE,
+    role_id       BIGINT      NOT NULL REFERENCES roles (id) ON DELETE RESTRICT,
     is_active     BOOLEAN     NOT NULL DEFAULT TRUE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE INDEX users_role_id_idx ON users (role_id);
+CREATE INDEX users_employee_id_idx ON users (employee_id);
 
 CREATE TABLE guests (
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
