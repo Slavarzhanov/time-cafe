@@ -1,18 +1,16 @@
 -- ============================================================================
--- CHECK-ограничения для схемы timecafeschema
+-- CHECK-ограничения для схемы timecafeschema (модель 00002)
 --
 -- Назначение: проверка входных значений на уровне базы данных.
+-- Колонки сверены с migrations/00002_init_sql_test.sql.
 --
--- Это НЕ миграция: раннер применяет только файлы вида *.up.sql, поэтому
--- файл запускается вручную после скрипта, сгенерированного из pgAdmin ERD:
+-- Это не миграция: раннер применяет только файлы вида *.up.sql. Файл
+-- запускается вручную после 000001_init или после ERD-скрипта:
 --
---   psql -d timecafe -f migrations/00002_init_sql_test.sql
 --   psql -d timecafe -f migrations/checks.sql
 --
 -- Повторный запуск безопасен: каждое ограничение пересоздаётся
 -- (DROP CONSTRAINT IF EXISTS + ADD CONSTRAINT).
---
--- При переносе в миграции уберите BEGIN/COMMIT: транзакцией управляет раннер.
 -- ============================================================================
 
 BEGIN;
@@ -101,8 +99,9 @@ ALTER TABLE timecafeschema.visits
         CHECK (visit_final_cost IS NULL OR visit_final_cost >= 0);
 
 -- Закрытый визит обязан иметь время окончания и итог.
--- Включать после того, как зафиксируете id статусов (1 = active,
--- 2 = closed, 3 = canceled), иначе проверка будет ссылаться на чужой id.
+-- CHECK не может ссылаться на другую таблицу, поэтому «закрытый» статус
+-- нельзя сравнить с statuses.status_name. Варианты: триггер или проверка
+-- в приложении. Номер статуса зашивать нельзя — id назначается identity.
 --
 -- ALTER TABLE timecafeschema.visits
 --     DROP CONSTRAINT IF EXISTS visits_closed_ck,
@@ -122,15 +121,13 @@ ALTER TABLE timecafeschema.reservations
            AND btrim(reservation_client_phone) <> '');
 
 -- Услуги в визите -----------------------------------------------------------
--- Имена колонок взяты как в текущей схеме, с опечатками:
--- quontity -> quantity, exrtaservice -> extraservice.
 
 ALTER TABLE timecafeschema.visits_extraservices
     DROP CONSTRAINT IF EXISTS ves_quantity_ck,
     ADD  CONSTRAINT ves_quantity_ck
-        CHECK (visit_extraservice_quontity > 0),
+        CHECK (visit_extraservice_quantity > 0),
     DROP CONSTRAINT IF EXISTS ves_price_ck,
     ADD  CONSTRAINT ves_price_ck
-        CHECK (visit_exrtaservice_price_at_adding_moment >= 0);
+        CHECK (visit_extraservice_price_at_adding_moment >= 0);
 
 COMMIT;

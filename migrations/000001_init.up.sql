@@ -1,294 +1,306 @@
--- 000001_init: базовая схема тайм-кафе (целевая модель ТЗ v2.0).
+-- 000001_init: схема БД как в 00002_init_sql_test.sql (pgAdmin ERD).
 --
--- Соглашения:
---   * схема public, без префиксов в именах таблиц (О-6);
---   * деньги — BIGINT в копейках, никогда не float/numeric/money (И-1);
---   * время — TIMESTAMPTZ, хранение в UTC (О-9);
---   * статусы — TEXT + CHECK, без enum-типов;
---   * CHECK пишем прямо в CREATE TABLE: down-миграция убирает их вместе с таблицей.
+-- 00002 считается актуальной моделью. Здесь она воспроизводится 1:1 по составу
+-- таблиц, колонок и типов, с минимальными правками, без которых раннер её не
+-- применит:
+--   * добавлено CREATE SCHEMA timecafeschema (в ERD-скрипте его нет);
+--   * убраны BEGIN/COMMIT: транзакцией управляет раннер;
+--   * FK создаются идемпотентно (DROP CONSTRAINT IF EXISTS + ADD), чтобы
+--     миграция применялась и к базе, где 00002 уже выполнен вручную;
+--   * убран NOT VALID: новые таблицы, проверять FK нечего;
+--   * добавлены значения справочников statuses/roles/professions, без которых
+--     FK NOT NULL не дают вставить ни визит, ни учётную запись.
 --
--- Инварианты, которые держит схема: И-2…И-6, И-10, И-13…И-15.
--- И-7…И-9, И-11, И-12 проверяются приложением и QA-тестами.
+-- CHECK-ограничения — отдельным идемпотентным файлом migrations/checks.sql.
+-- Что ещё стоит поправить в самой модели — docs/knowledge/erd-remarks.md.
 
--- Нужен для EXCLUDE-ограничения по брони (room_id WITH =).
-CREATE EXTENSION IF NOT EXISTS btree_gist;
+CREATE SCHEMA IF NOT EXISTS timecafeschema;
 
--- Справочники и персонал -------------------------------------------------------
+-- Справочники и карты ----------------------------------------------------------
 
-CREATE TABLE roles (
-    id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE CHECK (btrim(name) <> '')
+CREATE TABLE IF NOT EXISTS timecafeschema.discounts
+(
+    discount_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    discount_name text NOT NULL,
+    discount_value_percent integer NOT NULL,
+    PRIMARY KEY (discount_id),
+    CONSTRAINT discount_name_uq UNIQUE (discount_name)
 );
 
--- Роли системы. «Сотрудник» и «гость» пользователями не являются (ТЗ 3.3).
-INSERT INTO roles (name) VALUES ('admin'), ('manager');
+COMMENT ON TABLE timecafeschema.discounts
+    IS 'table for discounts';
 
-CREATE TABLE professions (
-    id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE CHECK (btrim(name) <> '')
+CREATE TABLE IF NOT EXISTS timecafeschema.cards
+(
+    card_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    card_number bigint NOT NULL,
+    card_name text NOT NULL,
+    card_discount integer,
+    PRIMARY KEY (card_id)
 );
 
--- Справочник профессий создаётся при первом запуске (ТЗ 4.3.5).
-INSERT INTO professions (name) VALUES ('Управляющий'), ('Администратор');
+COMMENT ON TABLE timecafeschema.cards
+    IS 'table for cards';
 
--- Кадры: справочник сотрудников, в систему не входят (ТЗ 3.3).
-CREATE TABLE employees (
-    id            BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    last_name     TEXT        NOT NULL CHECK (btrim(last_name) <> ''),
-    first_name    TEXT        NOT NULL CHECK (btrim(first_name) <> ''),
-    patronymic    TEXT,
-    profession_id BIGINT      REFERENCES professions (id) ON DELETE SET NULL,
-    is_active     BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS timecafeschema.statuses
+(
+    status_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    status_name text NOT NULL,
+    PRIMARY KEY (status_id),
+    CONSTRAINT status_name_uq UNIQUE (status_name)
 );
 
-CREATE INDEX employees_profession_id_idx ON employees (profession_id);
-
--- Учётная запись ссылается на сотрудника (Ф-07) и на роль (Ф-03).
-CREATE TABLE users (
-    id            BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    login         TEXT        NOT NULL UNIQUE
-                              CHECK (login ~ '^[A-Za-z0-9_.-]{3,32}$'),
-    password_hash TEXT        NOT NULL,
-    employee_id   BIGINT      NOT NULL REFERENCES employees (id) ON DELETE CASCADE,
-    role_id       BIGINT      NOT NULL REFERENCES roles (id) ON DELETE RESTRICT,
-    is_active     BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS timecafeschema.extraservices
+(
+    extraservice_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    extraservice_name text NOT NULL,
+    extraservice_price bigint NOT NULL,
+    extraservice_description text,
+    PRIMARY KEY (extraservice_id),
+    CONSTRAINT extraservice_name_uq UNIQUE (extraservice_name)
 );
 
-CREATE INDEX users_role_id_idx ON users (role_id);
-CREATE INDEX users_employee_id_idx ON users (employee_id);
-
--- Скидки и гости ---------------------------------------------------------------
-
-CREATE TABLE discounts (
-    id         BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name       TEXT        NOT NULL UNIQUE CHECK (btrim(name) <> ''),
-    -- percent: value — проценты 0..100; fixed: value — копейки
-    type       TEXT        NOT NULL CHECK (type IN ('percent', 'fixed')),
-    value      BIGINT      NOT NULL CHECK (value >= 0),
-    is_active  BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT discounts_percent_range
-        CHECK (type <> 'percent' OR value <= 100)
+CREATE TABLE IF NOT EXISTS timecafeschema.rooms
+(
+    room_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    room_name text NOT NULL,
+    room_persons integer,
+    room_price bigint NOT NULL,
+    PRIMARY KEY (room_id),
+    CONSTRAINT room_name_uq UNIQUE (room_name)
 );
 
--- Гость. Скидка и депозит принадлежат гостю, а не карте (Ф-39, Ф-60).
-CREATE TABLE clients (
-    id             BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    full_name      TEXT        NOT NULL CHECK (btrim(full_name) <> ''),
-    phone          TEXT,
-    notes          TEXT        NOT NULL DEFAULT '',
-    discount_id    BIGINT      REFERENCES discounts (id) ON DELETE SET NULL,
-    deposit_amount BIGINT      NOT NULL DEFAULT 0 CHECK (deposit_amount >= 0),
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS timecafeschema.professions
+(
+    profession_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    profession_name text NOT NULL,
+    PRIMARY KEY (profession_id),
+    CONSTRAINT profession_name_uq UNIQUE (profession_name)
 );
 
-CREATE INDEX clients_discount_id_idx ON clients (discount_id);
-CREATE INDEX clients_phone_idx ON clients (phone) WHERE phone IS NOT NULL;
+COMMENT ON TABLE timecafeschema.professions
+    IS 'table for timecafe workers professions';
 
--- Оборотные карты --------------------------------------------------------------
+-- Персонал и учётные записи ----------------------------------------------------
 
--- Карта — только физический ключ: ни денег, ни скидки, ни истории (Ф-30…Ф-39).
-CREATE TABLE cards (
-    id             BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    uid            TEXT        NOT NULL UNIQUE CHECK (uid ~ '^[0-9A-F]{10}$'),
-    printed_number TEXT        NOT NULL UNIQUE CHECK (btrim(printed_number) <> ''),
-    status         TEXT        NOT NULL DEFAULT 'free'
-                               CHECK (status IN ('free', 'in_use', 'blocked', 'lost')),
-    comment        TEXT        NOT NULL DEFAULT '',
-    blocked_at     TIMESTAMPTZ,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT cards_blocked_has_date
-        CHECK (status NOT IN ('blocked', 'lost') OR blocked_at IS NOT NULL)
+CREATE TABLE IF NOT EXISTS timecafeschema.employees
+(
+    employee_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    employee_surname text NOT NULL,
+    employee_name text NOT NULL,
+    employee_patronymic text,
+    employee_profession integer,
+    CONSTRAINT employee_id PRIMARY KEY (employee_id)
 );
 
-CREATE INDEX cards_status_idx ON cards (status);
+COMMENT ON TABLE timecafeschema.employees
+    IS 'table for timecafe workers data';
 
--- Комнаты и услуги -------------------------------------------------------------
-
-CREATE TABLE rooms (
-    id               BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name             TEXT        NOT NULL UNIQUE CHECK (btrim(name) <> ''),
-    capacity         INTEGER     CHECK (capacity IS NULL OR capacity > 0),
-    price_per_hour   BIGINT      NOT NULL CHECK (price_per_hour >= 0),
-    min_minutes      INTEGER     NOT NULL DEFAULT 0 CHECK (min_minutes >= 0),
-    rounding_minutes INTEGER     NOT NULL DEFAULT 1 CHECK (rounding_minutes > 0),
-    is_active        BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS timecafeschema.roles
+(
+    role_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    role_name text NOT NULL,
+    PRIMARY KEY (role_id),
+    CONSTRAINT role_name_uq UNIQUE (role_name)
 );
 
-CREATE INDEX rooms_active_idx ON rooms (is_active);
-
-CREATE TABLE services (
-    id         BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name       TEXT        NOT NULL UNIQUE CHECK (btrim(name) <> ''),
-    category   TEXT        NOT NULL DEFAULT 'other'
-                           CHECK (category IN ('drinks', 'food', 'games', 'other')),
-    price      BIGINT      NOT NULL CHECK (price >= 0),
-    unit       TEXT        NOT NULL DEFAULT 'шт' CHECK (btrim(unit) <> ''),
-    is_active  BOOLEAN     NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS timecafeschema.users
+(
+    user_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    user_login text NOT NULL,
+    user_password_hash text NOT NULL,
+    user_is_active boolean NOT NULL,
+    user_employee_id integer NOT NULL,
+    user_role_id integer NOT NULL,
+    PRIMARY KEY (user_id),
+    CONSTRAINT user_login_uq UNIQUE (user_login)
 );
 
-CREATE INDEX services_category_idx ON services (category) WHERE is_active;
+-- Смены, брони и визиты --------------------------------------------------------
 
--- Смены ------------------------------------------------------------------------
-
-CREATE TABLE shifts (
-    id         BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    opened_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    closed_at  TIMESTAMPTZ,
-    opened_by  BIGINT      NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-    closed_by  BIGINT      REFERENCES users (id) ON DELETE SET NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT shifts_period_ck
-        CHECK (closed_at IS NULL OR closed_at >= opened_at),
-    CONSTRAINT shifts_closed_by_ck
-        CHECK (closed_at IS NULL OR closed_by IS NOT NULL),
-    CONSTRAINT shifts_max_duration_ck
-        CHECK (closed_at IS NULL OR closed_at <= opened_at + INTERVAL '12 hours')
+CREATE TABLE IF NOT EXISTS timecafeschema.shifts
+(
+    shift_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    shift_start timestamp with time zone NOT NULL,
+    shift_end timestamp with time zone NOT NULL,
+    shift_start_employee integer,
+    shift_end_employee integer,
+    PRIMARY KEY (shift_id)
 );
 
--- У сотрудника не больше одной открытой смены (Ф-75).
-CREATE UNIQUE INDEX shifts_one_open_per_user ON shifts (opened_by) WHERE closed_at IS NULL;
-CREATE INDEX shifts_opened_at_idx ON shifts (opened_at DESC);
-
--- Брони ------------------------------------------------------------------------
-
-CREATE TABLE reservations (
-    id            BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    client_id     BIGINT      NOT NULL REFERENCES clients (id) ON DELETE RESTRICT,
-    room_id       BIGINT      NOT NULL REFERENCES rooms (id) ON DELETE RESTRICT,
-    started_at    TIMESTAMPTZ NOT NULL,
-    finished_at   TIMESTAMPTZ NOT NULL,
-    status        TEXT        NOT NULL DEFAULT 'active'
-                              CHECK (status IN ('active', 'completed', 'canceled', 'no_show')),
-    cancel_reason TEXT        NOT NULL DEFAULT '',
-    created_by    BIGINT      NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-    canceled_by   BIGINT      REFERENCES users (id) ON DELETE SET NULL,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT reservations_period_ck CHECK (finished_at > started_at),
-    -- Активные брони одной комнаты не пересекаются по времени (И-13).
-    CONSTRAINT reservations_no_overlap EXCLUDE USING gist (
-        room_id WITH =,
-        tstzrange(started_at, finished_at) WITH &&
-    ) WHERE (status = 'active')
+CREATE TABLE IF NOT EXISTS timecafeschema.visits
+(
+    visit_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    visit_status integer NOT NULL,
+    visit_card integer,
+    visit_start timestamp with time zone NOT NULL,
+    visit_end timestamp with time zone,
+    visit_final_cost bigint,
+    visit_shift integer,
+    visit_reservation integer,
+    PRIMARY KEY (visit_id)
 );
 
-CREATE INDEX reservations_room_started_idx ON reservations (room_id, started_at);
-CREATE INDEX reservations_client_id_idx ON reservations (client_id);
-
--- Визиты -----------------------------------------------------------------------
-
-CREATE TABLE visits (
-    id              BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    client_id       BIGINT      NOT NULL REFERENCES clients (id) ON DELETE RESTRICT,
-    card_id         BIGINT      NOT NULL REFERENCES cards (id) ON DELETE RESTRICT,
-    room_id         BIGINT      NOT NULL REFERENCES rooms (id) ON DELETE RESTRICT,
-    shift_id        BIGINT      NOT NULL REFERENCES shifts (id) ON DELETE RESTRICT,
-    reservation_id  BIGINT      REFERENCES reservations (id) ON DELETE SET NULL,
-    discount_id     BIGINT      REFERENCES discounts (id) ON DELETE SET NULL,
-    status          TEXT        NOT NULL DEFAULT 'active'
-                                CHECK (status IN ('active', 'closed', 'canceled')),
-    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    finished_at     TIMESTAMPTZ,
-    billed_minutes  INTEGER     NOT NULL DEFAULT 0 CHECK (billed_minutes >= 0),
-    time_amount     BIGINT      NOT NULL DEFAULT 0 CHECK (time_amount >= 0),
-    services_amount BIGINT      NOT NULL DEFAULT 0 CHECK (services_amount >= 0),
-    discount_amount BIGINT      NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
-    total_amount    BIGINT      NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
-    opened_by       BIGINT      REFERENCES users (id) ON DELETE SET NULL,
-    closed_by       BIGINT      REFERENCES users (id) ON DELETE SET NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT visits_period_ck
-        CHECK (finished_at IS NULL OR finished_at >= started_at),
-    CONSTRAINT visits_active_has_no_end
-        CHECK (status <> 'active' OR finished_at IS NULL),
-    CONSTRAINT visits_closed_has_end
-        CHECK (status <> 'closed' OR finished_at IS NOT NULL),
-    -- Скидка не превышает стоимость времени (И-15).
-    CONSTRAINT visits_discount_within_time
-        CHECK (discount_amount <= time_amount),
-    -- Итог = время + услуги − скидка (И-2).
-    CONSTRAINT visits_total_matches
-        CHECK (total_amount = time_amount + services_amount - discount_amount)
+CREATE TABLE IF NOT EXISTS timecafeschema.reservations
+(
+    reservation_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    reservation_client_name text NOT NULL,
+    reservation_client_phone text NOT NULL,
+    reservation_room integer,
+    reservation_start timestamp with time zone NOT NULL,
+    reservation_end timestamp with time zone,
+    reservation_employee_accept integer,
+    PRIMARY KEY (reservation_id)
 );
 
--- У гостя и у карты — не больше одного активного визита (И-5, И-6).
-CREATE UNIQUE INDEX visits_one_active_per_client ON visits (client_id) WHERE status = 'active';
-CREATE UNIQUE INDEX visits_one_active_per_card ON visits (card_id) WHERE status = 'active';
-CREATE INDEX visits_status_started_idx ON visits (status, started_at DESC);
-CREATE INDEX visits_room_id_idx ON visits (room_id);
-CREATE INDEX visits_shift_id_idx ON visits (shift_id);
-CREATE INDEX visits_started_at_idx ON visits (started_at DESC);
-
--- Услуги в визите --------------------------------------------------------------
-
-CREATE TABLE visit_services (
-    id              BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    visit_id        BIGINT      NOT NULL REFERENCES visits (id) ON DELETE CASCADE,
-    service_id      BIGINT      NOT NULL REFERENCES services (id) ON DELETE RESTRICT,
-    -- снимок названия: правка прайса не меняет старые чеки (И-9)
-    service_name    TEXT        NOT NULL CHECK (btrim(service_name) <> ''),
-    qty             INTEGER     NOT NULL DEFAULT 1 CHECK (qty > 0),
-    price_at_moment BIGINT      NOT NULL CHECK (price_at_moment >= 0),
-    amount          BIGINT      GENERATED ALWAYS AS (qty * price_at_moment) STORED,
-    added_by        BIGINT      REFERENCES users (id) ON DELETE SET NULL,
-    added_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS timecafeschema.visits_extraservices
+(
+    visit_extraservice_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
+    visit_extraservice_visit integer NOT NULL,
+    visit_extraservice_extraservice integer,
+    visit_extraservice_quantity integer NOT NULL DEFAULT 1,
+    visit_extraservice_price_at_adding_moment bigint NOT NULL,
+    visit_extraservice_employee integer,
+    PRIMARY KEY (visit_extraservice_id)
 );
 
-CREATE INDEX visit_services_visit_id_idx ON visit_services (visit_id);
-CREATE INDEX visit_services_service_id_idx ON visit_services (service_id);
+-- Внешние ключи ----------------------------------------------------------------
 
--- Оплаты -----------------------------------------------------------------------
+ALTER TABLE IF EXISTS timecafeschema.cards
+    DROP CONSTRAINT IF EXISTS card_discount;
+ALTER TABLE IF EXISTS timecafeschema.cards
+    ADD CONSTRAINT card_discount FOREIGN KEY (card_discount)
+    REFERENCES timecafeschema.discounts (discount_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE SET NULL;
 
--- Постоплата при закрытии: одна или несколько оплат на визит (Ф-56…Ф-58).
-CREATE TABLE payments (
-    id             BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    visit_id       BIGINT      NOT NULL REFERENCES visits (id) ON DELETE RESTRICT,
-    method         TEXT        NOT NULL CHECK (method IN ('cash', 'card', 'transfer')),
-    amount         BIGINT      NOT NULL CHECK (amount > 0),
-    receipt_number TEXT        NOT NULL UNIQUE CHECK (btrim(receipt_number) <> ''),
-    paid_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    employee_id    BIGINT      REFERENCES employees (id) ON DELETE SET NULL,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+ALTER TABLE IF EXISTS timecafeschema.employees
+    DROP CONSTRAINT IF EXISTS employer_profession_fk;
+ALTER TABLE IF EXISTS timecafeschema.employees
+    ADD CONSTRAINT employer_profession_fk FOREIGN KEY (employee_profession)
+    REFERENCES timecafeschema.professions (profession_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE SET NULL;
 
-CREATE INDEX payments_visit_id_idx ON payments (visit_id);
-CREATE INDEX payments_paid_at_idx ON payments (paid_at DESC);
+COMMENT ON CONSTRAINT employer_profession_fk ON timecafeschema.employees
+    IS 'FK to show what`s employer profession';
 
--- Аудит и настройки ------------------------------------------------------------
+ALTER TABLE IF EXISTS timecafeschema.shifts
+    DROP CONSTRAINT IF EXISTS shift_start_employee_fk;
+ALTER TABLE IF EXISTS timecafeschema.shifts
+    ADD CONSTRAINT shift_start_employee_fk FOREIGN KEY (shift_start_employee)
+    REFERENCES timecafeschema.employees (employee_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE SET NULL;
 
-CREATE TABLE audit_log (
-    id         BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    user_id    BIGINT      REFERENCES users (id) ON DELETE SET NULL,
-    action     TEXT        NOT NULL,
-    entity     TEXT        NOT NULL,
-    entity_id  BIGINT,
-    payload    JSONB       NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+ALTER TABLE IF EXISTS timecafeschema.shifts
+    DROP CONSTRAINT IF EXISTS shift_end_employee_fk;
+ALTER TABLE IF EXISTS timecafeschema.shifts
+    ADD CONSTRAINT shift_end_employee_fk FOREIGN KEY (shift_end_employee)
+    REFERENCES timecafeschema.employees (employee_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE SET NULL;
 
-CREATE INDEX audit_log_created_idx ON audit_log (created_at DESC);
-CREATE INDEX audit_log_entity_idx ON audit_log (entity, entity_id);
+ALTER TABLE IF EXISTS timecafeschema.visits
+    DROP CONSTRAINT IF EXISTS visit_status_fk;
+ALTER TABLE IF EXISTS timecafeschema.visits
+    ADD CONSTRAINT visit_status_fk FOREIGN KEY (visit_status)
+    REFERENCES timecafeschema.statuses (status_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE RESTRICT;
 
-CREATE TABLE settings (
-    key        TEXT        PRIMARY KEY,
-    value      TEXT        NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+ALTER TABLE IF EXISTS timecafeschema.visits
+    DROP CONSTRAINT IF EXISTS visit_card_fk;
+ALTER TABLE IF EXISTS timecafeschema.visits
+    ADD CONSTRAINT visit_card_fk FOREIGN KEY (visit_card)
+    REFERENCES timecafeschema.cards (card_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE SET NULL;
 
--- Настройки по умолчанию создаются при первом запуске (ТЗ 4.3.5).
-INSERT INTO settings (key, value) VALUES
-    ('cafe.name', 'Тайм-кафе'),
-    ('card.uid_format', 'hex10'),
-    ('discount.max_percent', '100'),
-    ('reservation.no_show_minutes', '15');
+ALTER TABLE IF EXISTS timecafeschema.visits
+    DROP CONSTRAINT IF EXISTS visit_shift_fk;
+ALTER TABLE IF EXISTS timecafeschema.visits
+    ADD CONSTRAINT visit_shift_fk FOREIGN KEY (visit_shift)
+    REFERENCES timecafeschema.shifts (shift_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE RESTRICT;
+
+ALTER TABLE IF EXISTS timecafeschema.visits
+    DROP CONSTRAINT IF EXISTS visit_reservation_fk;
+ALTER TABLE IF EXISTS timecafeschema.visits
+    ADD CONSTRAINT visit_reservation_fk FOREIGN KEY (visit_reservation)
+    REFERENCES timecafeschema.reservations (reservation_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE RESTRICT;
+
+ALTER TABLE IF EXISTS timecafeschema.reservations
+    DROP CONSTRAINT IF EXISTS reservation_room_fk;
+ALTER TABLE IF EXISTS timecafeschema.reservations
+    ADD CONSTRAINT reservation_room_fk FOREIGN KEY (reservation_room)
+    REFERENCES timecafeschema.rooms (room_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE SET NULL;
+
+ALTER TABLE IF EXISTS timecafeschema.reservations
+    DROP CONSTRAINT IF EXISTS reservation_employee_fk;
+ALTER TABLE IF EXISTS timecafeschema.reservations
+    ADD CONSTRAINT reservation_employee_fk FOREIGN KEY (reservation_employee_accept)
+    REFERENCES timecafeschema.employees (employee_id) MATCH SIMPLE
+    ON UPDATE NO ACTION
+    ON DELETE NO ACTION;
+
+ALTER TABLE IF EXISTS timecafeschema.users
+    DROP CONSTRAINT IF EXISTS user_employee_fk;
+ALTER TABLE IF EXISTS timecafeschema.users
+    ADD CONSTRAINT user_employee_fk FOREIGN KEY (user_employee_id)
+    REFERENCES timecafeschema.employees (employee_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS timecafeschema.users
+    DROP CONSTRAINT IF EXISTS user_role_fk;
+ALTER TABLE IF EXISTS timecafeschema.users
+    ADD CONSTRAINT user_role_fk FOREIGN KEY (user_role_id)
+    REFERENCES timecafeschema.roles (role_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE RESTRICT;
+
+ALTER TABLE IF EXISTS timecafeschema.visits_extraservices
+    DROP CONSTRAINT IF EXISTS ve_visit_fk;
+ALTER TABLE IF EXISTS timecafeschema.visits_extraservices
+    ADD CONSTRAINT ve_visit_fk FOREIGN KEY (visit_extraservice_visit)
+    REFERENCES timecafeschema.visits (visit_id) MATCH SIMPLE
+    ON UPDATE CASCADE
+    ON DELETE CASCADE;
+
+ALTER TABLE IF EXISTS timecafeschema.visits_extraservices
+    DROP CONSTRAINT IF EXISTS ve_extraservice_fk;
+ALTER TABLE IF EXISTS timecafeschema.visits_extraservices
+    ADD CONSTRAINT ve_extraservice_fk FOREIGN KEY (visit_extraservice_extraservice)
+    REFERENCES timecafeschema.extraservices (extraservice_id) MATCH SIMPLE
+    ON UPDATE NO ACTION
+    ON DELETE NO ACTION;
+
+ALTER TABLE IF EXISTS timecafeschema.visits_extraservices
+    DROP CONSTRAINT IF EXISTS ve_employee_fk;
+ALTER TABLE IF EXISTS timecafeschema.visits_extraservices
+    ADD CONSTRAINT ve_employee_fk FOREIGN KEY (visit_extraservice_employee)
+    REFERENCES timecafeschema.employees (employee_id) MATCH SIMPLE
+    ON UPDATE NO ACTION
+    ON DELETE NO ACTION;
+
+-- Значения справочников --------------------------------------------------------
+-- Без них FK NOT NULL не дают создать ни визит, ни учётную запись.
+-- В 00002 этих данных нет; добавлены здесь, чтобы схема была рабочей.
+
+INSERT INTO timecafeschema.statuses (status_name) VALUES
+    ('active'), ('closed'), ('canceled')
+ON CONFLICT (status_name) DO NOTHING;
+
+INSERT INTO timecafeschema.roles (role_name) VALUES
+    ('admin'), ('manager')
+ON CONFLICT (role_name) DO NOTHING;
+
+INSERT INTO timecafeschema.professions (profession_name) VALUES
+    ('Управляющий'), ('Администратор')
+ON CONFLICT (profession_name) DO NOTHING;

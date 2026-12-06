@@ -1,20 +1,18 @@
--- 000001_init (down): полный откат базовой схемы.
+-- 000001_init (down): полный откат схемы timecafeschema.
 -- Порядок обратный созданию: сначала зависимые таблицы, затем справочники.
--- Расширение btree_gist не удаляем: оно может использоваться другими базами.
 
-DROP TABLE IF EXISTS settings;
-DROP TABLE IF EXISTS audit_log;
-DROP TABLE IF EXISTS payments;
-DROP TABLE IF EXISTS visit_services;
-DROP TABLE IF EXISTS visits;
-DROP TABLE IF EXISTS reservations;
-DROP TABLE IF EXISTS shifts;
-DROP TABLE IF EXISTS services;
-DROP TABLE IF EXISTS rooms;
-DROP TABLE IF EXISTS cards;
-DROP TABLE IF EXISTS clients;
-DROP TABLE IF EXISTS discounts;
-DROP TABLE IF EXISTS users;
-DROP TABLE IF EXISTS employees;
-DROP TABLE IF EXISTS professions;
-DROP TABLE IF EXISTS roles;
+DROP TABLE IF EXISTS timecafeschema.visits_extraservices;
+DROP TABLE IF EXISTS timecafeschema.visits;
+DROP TABLE IF EXISTS timecafeschema.reservations;
+DROP TABLE IF EXISTS timecafeschema.shifts;
+DROP TABLE IF EXISTS timecafeschema.users;
+DROP TABLE IF EXISTS timecafeschema.employees;
+DROP TABLE IF EXISTS timecafeschema.cards;
+DROP TABLE IF EXISTS timecafeschema.extraservices;
+DROP TABLE IF EXISTS timecafeschema.rooms;
+DROP TABLE IF EXISTS timecafeschema.professions;
+DROP TABLE IF EXISTS timecafeschema.statuses;
+DROP TABLE IF EXISTS timecafeschema.discounts;
+DROP TABLE IF EXISTS timecafeschema.roles;
+
+DROP SCHEMA IF EXISTS timecafeschema;

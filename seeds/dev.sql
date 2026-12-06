@@ -1,5 +1,6 @@
 -- Демонстрационные данные для разработки. Не является миграцией.
 -- Запуск: make seed (требуется psql в PATH).
+-- Схема: timecafeschema (модель 00002).
 --
 -- Пароль всех пользователей: admin123 (bcrypt, cost 10).
 -- Хеш перегенерируется командой: go run ./cmd/hashpw -password admin123
@@ -8,120 +9,101 @@
 
 BEGIN;
 
+SET LOCAL search_path TO timecafeschema;
+
 -- Сотрудники: учётная запись обязана ссылаться на сотрудника.
-INSERT INTO employees (last_name, first_name, patronymic, profession_id)
+INSERT INTO employees (employee_surname, employee_name, employee_patronymic, employee_profession)
 SELECT 'Администратов', 'Александр', 'Сергеевич',
-       (SELECT id FROM professions WHERE name = 'Управляющий')
+       (SELECT profession_id FROM professions WHERE profession_name = 'Управляющий')
 WHERE NOT EXISTS (
-    SELECT 1 FROM employees WHERE last_name = 'Администратов' AND first_name = 'Александр'
+    SELECT 1 FROM employees
+    WHERE employee_surname = 'Администратов' AND employee_name = 'Александр'
 );
 
-INSERT INTO employees (last_name, first_name, patronymic, profession_id)
+INSERT INTO employees (employee_surname, employee_name, employee_patronymic, employee_profession)
 SELECT 'Сменова', 'Мария', 'Ивановна',
-       (SELECT id FROM professions WHERE name = 'Администратор')
+       (SELECT profession_id FROM professions WHERE profession_name = 'Администратор')
 WHERE NOT EXISTS (
-    SELECT 1 FROM employees WHERE last_name = 'Сменова' AND first_name = 'Мария'
+    SELECT 1 FROM employees
+    WHERE employee_surname = 'Сменова' AND employee_name = 'Мария'
 );
 
-INSERT INTO users (login, password_hash, employee_id, role_id)
+INSERT INTO users (user_login, user_password_hash, user_is_active, user_employee_id, user_role_id)
 VALUES
     ('admin',
      '$2a$10$bVKJ1xQs1gZ.ce1.5GeR0erqhuIaUROYWTDdxGd4wQfDIvZcOXn2a',
-     (SELECT id FROM employees WHERE last_name = 'Администратов' AND first_name = 'Александр'),
-     (SELECT id FROM roles WHERE name = 'admin')),
+     TRUE,
+     (SELECT employee_id FROM employees WHERE employee_surname = 'Администратов' AND employee_name = 'Александр'),
+     (SELECT role_id FROM roles WHERE role_name = 'admin')),
     ('manager',
      '$2a$10$bVKJ1xQs1gZ.ce1.5GeR0erqhuIaUROYWTDdxGd4wQfDIvZcOXn2a',
-     (SELECT id FROM employees WHERE last_name = 'Сменова' AND first_name = 'Мария'),
-     (SELECT id FROM roles WHERE name = 'manager'))
-ON CONFLICT (login) DO NOTHING;
+     TRUE,
+     (SELECT employee_id FROM employees WHERE employee_surname = 'Сменова' AND employee_name = 'Мария'),
+     (SELECT role_id FROM roles WHERE role_name = 'manager'))
+ON CONFLICT (user_login) DO NOTHING;
 
--- Скидка и гости: скидка принадлежит гостю, а не карте.
-INSERT INTO discounts (name, type, value)
-VALUES ('Постоянный гость', 'percent', 10)
-ON CONFLICT (name) DO NOTHING;
+-- Скидка (в модели 00002 висит на карте).
+INSERT INTO discounts (discount_name, discount_value_percent)
+VALUES ('Постоянный гость', 10)
+ON CONFLICT (discount_name) DO NOTHING;
 
-INSERT INTO clients (full_name, phone, discount_id)
-SELECT v.full_name, v.phone,
-       CASE WHEN v.full_name = 'Иван Петров'
-            THEN (SELECT id FROM discounts WHERE name = 'Постоянный гость')
-       END
-FROM (VALUES
-    ('Иван Петров',    '+7 900 000-00-01'),
-    ('Мария Сидорова', '+7 900 000-00-02')
-) AS v(full_name, phone)
-WHERE NOT EXISTS (SELECT 1 FROM clients c WHERE c.full_name = v.full_name);
+-- Карты: card_number — bigint, поэтому ведущие нули не сохраняются.
+INSERT INTO cards (card_number, card_name, card_discount)
+SELECT 1, 'K-001', (SELECT discount_id FROM discounts WHERE discount_name = 'Постоянный гость')
+WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = 1);
 
--- Карты лежат в пуле; привязка появляется только через активный визит.
-INSERT INTO cards (uid, printed_number)
+INSERT INTO cards (card_number, card_name, card_discount)
+SELECT 2, 'K-002', NULL
+WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = 2);
+
+-- Комнаты: цена в копейках.
+INSERT INTO rooms (room_name, room_persons, room_price)
 VALUES
-    ('0000000001', 'K-001'),
-    ('0000000002', 'K-002')
-ON CONFLICT (uid) DO NOTHING;
-
--- Комнаты: цена за час в копейках, минимум и шаг округления в минутах.
-INSERT INTO rooms (name, capacity, price_per_hour, min_minutes, rounding_minutes)
-SELECT v.name, v.capacity, v.price, v.min_minutes, v.rounding
-FROM (VALUES
-    ('Зал',          20, 30000, 30, 15),
-    ('Переговорная',  6, 60000, 60, 15),
-    ('Игровая',       4, 45000, 30, 30)
-) AS v(name, capacity, price, min_minutes, rounding)
-WHERE NOT EXISTS (SELECT 1 FROM rooms r WHERE r.name = v.name);
+    ('Зал',          20, 30000),
+    ('Переговорная',  6, 60000),
+    ('Игровая',       4, 45000)
+ON CONFLICT (room_name) DO NOTHING;
 
 -- Услуги: цена в копейках.
-INSERT INTO services (name, category, price, unit)
-SELECT v.name, v.category, v.price, v.unit
-FROM (VALUES
-    ('Кофе американо',   'drinks', 15000, 'шт'),
-    ('Капучино',         'drinks', 18000, 'шт'),
-    ('Чай',              'drinks', 12000, 'шт'),
-    ('Пицца Маргарита',  'food',   45000, 'шт'),
-    ('Сэндвич',          'food',   30000, 'шт'),
-    ('Настольная игра',  'games',  20000, 'шт'),
-    ('PlayStation',      'games',  30000, 'час'),
-    ('Принтер',          'other',  1000,  'шт')
-) AS v(name, category, price, unit)
-WHERE NOT EXISTS (SELECT 1 FROM services s WHERE s.name = v.name);
+INSERT INTO extraservices (extraservice_name, extraservice_price)
+VALUES
+    ('Кофе американо',  15000),
+    ('Капучино',        18000),
+    ('Чай',             12000),
+    ('Пицца Маргарита', 45000),
+    ('Сэндвич',         30000),
+    ('Настольная игра', 20000),
+    ('PlayStation',     30000),
+    ('Принтер',         1000)
+ON CONFLICT (extraservice_name) DO NOTHING;
 
--- Открытая смена администратора: без неё нельзя открыть визит (И-14).
-INSERT INTO shifts (opened_by)
-SELECT u.id FROM users u
-WHERE u.login = 'admin'
-  AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.closed_at IS NULL);
+-- Смена: shift_end NOT NULL, поэтому демо-смена уже закрыта.
+INSERT INTO shifts (shift_start, shift_end, shift_start_employee, shift_end_employee)
+SELECT now() - INTERVAL '5 hours', now() - INTERVAL '1 hour',
+       (SELECT employee_id FROM employees WHERE employee_surname = 'Сменова'),
+       (SELECT employee_id FROM employees WHERE employee_surname = 'Сменова')
+WHERE NOT EXISTS (SELECT 1 FROM shifts);
 
--- Закрытый визит для демонстрации отчётов и чека:
--- время 300 ₽ + услуги 180 ₽ − скидка 30 ₽ = 450 ₽.
-INSERT INTO visits (client_id, card_id, room_id, shift_id, discount_id, status,
-                    started_at, finished_at, billed_minutes,
-                    time_amount, services_amount, discount_amount, total_amount,
-                    opened_by, closed_by)
-SELECT c.id, card.id, r.id, s.id,
-       (SELECT id FROM discounts WHERE name = 'Постоянный гость'),
-       'closed',
-       now() - INTERVAL '3 hours', now() - INTERVAL '2 hours',
-       60, 30000, 18000, 3000, 45000,
-       u.id, u.id
-FROM clients c
-JOIN cards card ON card.uid = '0000000001'
-JOIN rooms r ON r.name = 'Зал'
-JOIN shifts s ON s.closed_at IS NULL
-JOIN users u ON u.login = 'admin'
-WHERE c.full_name = 'Иван Петров'
-  AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.card_id = card.id);
+-- Закрытый визит для демонстрации отчётов.
+INSERT INTO visits (visit_status, visit_card, visit_start, visit_end, visit_final_cost, visit_shift)
+SELECT (SELECT status_id FROM statuses WHERE status_name = 'closed'),
+       (SELECT card_id FROM cards WHERE card_number = 1),
+       now() - INTERVAL '3 hours', now() - INTERVAL '2 hours', 45000,
+       (SELECT shift_id FROM shifts ORDER BY shift_id LIMIT 1)
+WHERE NOT EXISTS (
+    SELECT 1 FROM visits WHERE visit_card = (SELECT card_id FROM cards WHERE card_number = 1)
+);
 
-INSERT INTO visit_services (visit_id, service_id, service_name, qty, price_at_moment)
-SELECT v.id, s.id, s.name, 1, s.price
+INSERT INTO visits_extraservices
+    (visit_extraservice_visit, visit_extraservice_extraservice,
+     visit_extraservice_quantity, visit_extraservice_price_at_adding_moment)
+SELECT v.visit_id, e.extraservice_id, 1, e.extraservice_price
 FROM visits v
-JOIN services s ON s.name = 'Капучино'
-WHERE v.status = 'closed'
-  AND NOT EXISTS (SELECT 1 FROM visit_services vs WHERE vs.visit_id = v.id);
-
-INSERT INTO payments (visit_id, method, amount, receipt_number, employee_id)
-SELECT v.id, 'cash', v.total_amount,
-       'R-' || lpad(v.id::text, 6, '0'),
-       (SELECT id FROM employees WHERE last_name = 'Сменова' AND first_name = 'Мария')
-FROM visits v
-WHERE v.status = 'closed'
-  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.visit_id = v.id);
+JOIN extraservices e ON e.extraservice_name = 'Капучино'
+WHERE v.visit_card = (SELECT card_id FROM cards WHERE card_number = 1)
+  AND NOT EXISTS (
+      SELECT 1 FROM visits_extraservices x
+      WHERE x.visit_extraservice_visit = v.visit_id
+  );
 
 COMMIT;

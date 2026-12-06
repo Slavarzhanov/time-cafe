@@ -5,7 +5,7 @@ DB_HOST      ?= localhost
 DB_PORT      ?= 5432
 DATABASE_URL ?= postgres://$(DB_USER):postgres@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=disable
 
-.PHONY: help run build test vet fmt tidy lint db-create migrate seed
+.PHONY: help run build test vet fmt tidy lint db-create migrate seed checks
 
 help:
 	@echo run        - запустить приложение
@@ -17,6 +17,7 @@ help:
 	@echo db-create  - создать базу $(DB_NAME)
 	@echo migrate    - применить миграции
 	@echo seed       - загрузить демо-данные
+	@echo checks     - наложить CHECK-ограничения из migrations/checks.sql
 
 run:
 	go run ./cmd/timecafe
@@ -47,3 +48,6 @@ migrate:
 
 seed:
 	psql "$(DATABASE_URL)" -f seeds/dev.sql
+
+checks:
+	psql "$(DATABASE_URL)" -f migrations/checks.sql
