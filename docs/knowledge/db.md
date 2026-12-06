@@ -1,74 +1,68 @@
 # База данных TimeCafe
 
-Владелец раздела — агент `db`. Здесь **карта** схемы и расхождений, а не копия
+Владелец раздела — агент `db`. Здесь **карта** схемы и правил, а не копия
 DDL: точные колонки всегда смотри в миграциях.
 
-## 1. Два источника схемы
+## 1. Источники схемы
 
 | Файл | Роль | Применяет раннер? |
 |---|---|---|
-| `migrations/000001_init.up.sql` + `.down.sql` | реальная миграция каркаса | **да** |
-| `migrations/00002_init_sql_test.sql` | ERD-скрипт из pgAdmin, ориентир целевой схемы | нет |
-| `migrations/checks.sql` | CHECK-ограничения, идемпотентные | нет |
+| `migrations/000001_init.up.sql` + `.down.sql` | единственная рабочая миграция, целевая модель ТЗ v2.0 | **да** |
+| `migrations/00002_init_sql_test.sql` | ERD-скрипт из pgAdmin, исторический ориентир | нет |
+| `migrations/checks.sql` | CHECK для старой схемы `timecafeschema`, устарел | нет |
 
 Раннер [`internal/db/migrate.go`](../../internal/db/migrate.go) берёт только
 `*.up.sql`, сортирует по имени и оборачивает каждый файл в транзакцию. Поэтому
 `BEGIN`/`COMMIT` внутри файла писать нельзя.
 
-## 2. Что реально создаёт `000001_init.up.sql`
+## 2. Таблицы
 
-| Объект | Назначение | Замечание |
+| Объект | Назначение | Важное |
 |---|---|---|
-| `roles` | справочник ролей | `admin`, `manager`; заполняется миграцией |
-| `professions` | профессии сотрудников | справочник для кадров |
-| `employees` | кадры | в систему не входят, только для смен, отчётов и подписи |
+| `roles` | роли пользователей | `admin`, `manager`; заполняется миграцией |
+| `professions` | профессии сотрудников | заполняется миграцией (ТЗ 4.3.5) |
+| `employees` | кадры | в систему не входят; `is_active` вместо удаления |
 | `users` | учётные записи | `login UNIQUE`, `role_id`, `employee_id NOT NULL` |
-| `guests` | гости | история и скидка должны быть здесь |
-| `cards` | карты | сейчас есть постоянная `guest_id` — противоречит ТЗ |
-| `tariffs` | тарифы | целевая модель — `rooms` |
-| `services` | услуги | цена в копейках |
-| `visits` | визиты | `EXCLUDE` не даёт два активных визита гостю |
-| `visit_services` | услуги в визите | `price_at_moment`, `amount` — generated |
-| `transactions` | проводки по карте | модель баланса, противоречит постоплате |
-| `card_balances` (view) | баланс карты | подлежит удалению |
-| `audit_log` | аудит действий | `payload JSONB` |
-| `settings` | настройки | key/value |
+| `discounts` | справочник скидок | `type` = `percent`/`fixed`, `value` |
+| `clients` | гости | скидка и депозит — у гостя, не у карты |
+| `cards` | оборотные карты | `uid` + `printed_number`, статусы `free`/`in_use`/`blocked`/`lost` |
+| `rooms` | комнаты и зоны | `price_per_hour`, `min_minutes`, `rounding_minutes`, `capacity` |
+| `services` | доп. услуги | категории `drinks`/`food`/`games`/`other` |
+| `shifts` | смены | одна открытая на сотрудника, лимит 12 часов |
+| `reservations` | брони | `EXCLUDE` не даёт пересечений активных броней комнаты |
+| `visits` | визиты | не больше одного активного у гостя и у карты |
+| `visit_services` | услуги в визите | снимок `service_name` и `price_at_moment`, `amount` — generated |
+| `payments` | оплаты визита | `receipt_number UNIQUE`, постоплата |
+| `audit_log` | журнал действий | `payload JSONB` |
+| `settings` | настройки | key/value + значения по умолчанию |
 
-## 3. Целевая модель по ТЗ v2.0
+## 3. Ключевые правила модели
 
-| Таблица | Что меняется |
+- **Карта не привязана к гостю.** Связь существует только через активный
+  визит; после закрытия карта снова `free` (Ф-31, Ф-32).
+- **Скидка и депозит — у гостя.** `clients.discount_id`, `clients.deposit_amount`.
+- **Один активный визит** на гостя и на карту — частичные `UNIQUE`-индексы.
+- **Итог визита** проверяется CHECK: `total = time + services − discount`,
+  `discount ≤ time`.
+- **Услуга фиксирует название и цену** на момент добавления (И-9).
+- **Брони** пересекаются только у неактивных: `EXCLUDE` с `WHERE status = 'active'`.
+- **Смена**: `visits.shift_id NOT NULL`; открытая смена одна на пользователя.
+- **Деньги** — `BIGINT` в копейках везде, включая `payments.amount`.
+
+## 4. Инварианты: кто их держит
+
+| Инвариант | Где проверяется |
 |---|---|
-| `guests` | добавляются `discount_type` (`percent`/`fixed`) и `discount_value`; депозит — П2 |
-| `cards` | убрать постоянную привязку к гостю; `uid TEXT` + `printed_number`; статусы `free`/`in_use`/`blocked`/`lost` |
-| `rooms` | вместо `tariffs`: `price_per_hour`, `min_minutes`, `rounding_minutes`, `capacity` |
-| `visits` | `guest_id`, `room_id`, `shift_id NOT NULL`; `status`, `started_at`, `finished_at`, суммы |
-| `payments` | новая: `visit_id`, `method`, `amount`, `receipt_number`, `created_by` |
-| `shifts` | `opened_at`, `closed_at`, `opened_by`, `closed_by`; запрет закрытия с активными визитами |
-| `reservations` | `guest_id`, `room_id`, интервал, `status`; запрет пересечений |
-| `users`, `roles`, `employees`, `professions` | учётные записи отдельно от кадров — **сделано в DB-1** |
-| `audit_log`, `settings` | остаются |
+| И-1…И-6, И-10, И-13, И-15 | **БД**: CHECK, UNIQUE, EXCLUDE |
+| И-2 (итог) | **БД**: `visits_total_matches` |
+| И-9 (цена и название услуги) | **БД**: `visit_services.service_name`, `price_at_moment` |
+| И-7, И-8 | приложение: статусы карты и визита |
+| И-11 (сумма платежей = итог) | приложение + QA-тесты |
+| И-12 (цена комнаты при активном визите) | приложение |
+| И-14 (закрытие смены с активными визитами) | приложение; в БД только `shift_id NOT NULL` |
 
-## 4. Известные расхождения и блокеры
-
-1. **Постоянная привязка карты.** `cards.guest_id` в `000001_init.up.sql:37`
-   противоречит решению D6 (карты оборотные).
-2. **Баланс карты.** `transactions` + view `card_balances`
-   (`000001_init.up.sql:119-155`) противоречат D3 (постоплата, без баланса).
-3. **Тарифы вместо комнат.** `tariffs` (`000001_init.up.sql:47-58`) не совпадает
-   с D8 (цена за час, `min_minutes`, `rounding_minutes` у комнаты).
-4. **Разные схемы.** `000001` работает в `public`, а ERD и `checks.sql` — в
-   `timecafeschema`. Нужно выбрать `public` и убрать префикс.
-5. **`00002_init_sql_test.sql` не запускается раннером:**
-   - нет `CREATE SCHEMA timecafeschema`;
-   - `BEGIN`/`END` внутри — транзакцией управляет раннер;
-   - `shifts.shift_end NOT NULL` не даёт открыть смену (`:86`);
-   - справочник `statuses` пуст;
-   - id — `integer`, а не `BIGINT` (О-10);
-   - все FK помечены `NOT VALID` (Г.1 п. 7).
-6. **`checks.sql` не применяется раннером.** Его нужно либо запускать вручную,
-   либо перенести в отдельную миграцию.
-7. **Скидка на карте.** В ERD `discounts` висит на `cards` (`:22`), а по ТЗ
-   скидка принадлежит гостю.
+Триггеров нет: правила, требующие межстрочных проверок, реализуются в сервисном
+слое и покрываются тестами `qa-db`/`qa-backend`.
 
 ## 5. Соглашения
 
@@ -78,34 +72,44 @@ DDL: точные колонки всегда смотри в миграциях
 - Время — `TIMESTAMPTZ`; хранение UTC.
 - Статусы — `TEXT` + `CHECK`, без enum-типов.
 - UID — `TEXT`, `CHECK (uid ~ '^[0-9A-F]{10}$')`, `UNIQUE`.
-- Один активный визит гостя — частичный `EXCLUDE`/`UNIQUE`.
-- Пересечения броней — `EXCLUDE USING gist` (нужен `btree_gist`).
+- `CHECK` пишем **inline в миграции**: `down` убирает их вместе с таблицей.
+  `checks.sql` — наследие ERD-скрипта, в новой схеме не используется.
 - Имена — `snake_case`, таблицы во множественном числе.
 - `down`-миграция удаляет объекты в обратном порядке.
 
-## 6. Как проверять
+## 6. Что осталось за рамками схемы
+
+- **Депозит** — только поле `clients.deposit_amount`, без истории операций (П2).
+- **Возврат платежа** (Ф-61) не смоделирован: нужна либо обратная проводка,
+  либо отдельная таблица возвратов.
+- **`00002_init_sql_test.sql` и `checks.sql`** устарели: их место — `docs/erd/`,
+  чтобы не путать с рабочей миграцией.
+- **Частичная оплата** (Ф-57) поддержана структурой (`payments` — много строк),
+  но сверка суммы остаётся на приложении.
+
+## 7. Как проверять
 
 `psql` не в `PATH`; на Windows бинарники лежат в
 `C:\Program Files\PostgreSQL\18\bin`.
 
 ```powershell
 $psql = "C:\Program Files\PostgreSQL\18\bin\psql.exe"
-& $psql -h localhost -p 5432 -U postgres -d timecafe_test -v ON_ERROR_STOP=1 -f migrations/000001_init.up.sql
-& $psql -h localhost -p 5432 -U postgres -d timecafe_test -v ON_ERROR_STOP=1 -f migrations/checks.sql
-& $psql -h localhost -p 5432 -U postgres -d timecafe_test -v ON_ERROR_STOP=1 -f migrations/checks.sql  # должен пройти повторно
-& $psql -h localhost -p 5432 -U postgres -d timecafe_test -v ON_ERROR_STOP=1 -f migrations/000001_init.down.sql
+& $psql -h localhost -U postgres -d timecafe_test -v ON_ERROR_STOP=1 -f migrations/000001_init.up.sql
+& $psql -h localhost -U postgres -d timecafe_test -v ON_ERROR_STOP=1 -f seeds/dev.sql
+& $psql -h localhost -U postgres -d timecafe_test -v ON_ERROR_STOP=1 -f migrations/000001_init.down.sql
 ```
 
+`seeds/dev.sql` идемпотентен: повторный запуск не создаёт дублей.
 Тесты БД — в `tests/db/`, их пишет и поддерживает `qa-db`.
 
-## 7. Как отвечать другим агентам
+## 8. Как отвечать другим агентам
 
 На вопрос «где лежит поле» отвечай точно:
 
 ```
 visits.finished_at TIMESTAMPTZ NULL
-  — migrations/000001_init.up.sql:80
-  — заполняется при закрытии, CHECK visits_closed_has_finished_at (:91-92)
+  — migrations/000001_init.up.sql
+  — заполняется при закрытии, CHECK visits_closed_has_end
 ```
 
 Если факта нет в файлах — сначала посмотри `\d+ <table>` в живой БД, затем
