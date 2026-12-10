@@ -1,0 +1,30 @@
+## Замечания по схеме БД (для README)
+### Критичные (влияют на корректность данных)
+
+    cards.card_number — заменить bigint на text, иначе теряются ведущие нули и не работает формат «пластикового» номера. Добавить UNIQUE (card_number) — сейчас дубликаты номеров карт возможны.
+
+    users.user_employee_fk + reservations.reservation_employee_fk — конфликт политик: users каскадно удаляет сотрудника, а reservations запрещает (NO ACTION). Уволить сотрудника с историей броней нельзя. Решить осознанно: RESTRICT (явно) или SET NULL (обезличить).
+
+    visits_extraservices.ve_extraservice_fk и ve_employee_fk — NO ACTION, т.е. фактически RESTRICT. Если бизнес захочет «скрывать» старые услуги — понадобится флаг is_archived вместо удаления.
+
+### Валидация (защита от мусора в данных)
+
+    Нет CHECK на discounts.discount_value_percent → можно вставить -50 или 250. Нужен диапазон 0..100.
+
+    Нет CHECK на неотрицательные цены: extraservices_price, room_price, visit_final_cost.
+
+    Нет CHECK на диапазоны дат: shift_end > shift_start, visit_end > visit_start, reservation_end > reservation_start.
+
+    rooms.room_persons nullable без проверки → сделать NOT NULL + > 0.
+
+### Индексы
+
+    FK в Postgres не создают индекс на дочернюю колонку. Нужны индексы на: users.user_employee_id, users.user_role_id, visits.visit_status/visit_card/visit_shift/visit_reservation, visits_extraservices.visit_extraservice_visit/…_extraservice/…_employee, reservations.reservation_room/…_employee_accept, employees.employee_profession, cards.card_discount, shifts.shift_start_employee/shift_end_employee.
+
+### Косметика
+
+    FK card_discount совпадает с именем колонки card_discount → переименовать в card_discount_fk.
+
+    Опечатка: employer_profession_fk → employee_profession_fk (и в COMMENT ON CONSTRAINT).
+
+    Зафиксировать в комментарии единицу измерения цен: extraservice_price, room_price, visit_final_cost — рубли или копейки? Иначе через полгода никто не вспомнит.
