@@ -5,9 +5,18 @@ on:
     branches: [main, develop]
   pull_request:
 
+permissions:
+  contents: read
+
+# Для PR отменяем устаревшие запуски при новом коммите в ту же ветку.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     services:
       postgres:
@@ -29,13 +38,20 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
 
       - name: gofmt
-        run: test -z "$(gofmt -l .)"
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            echo "Файлы не отформатированы. Запустите: make fmt"
+            echo "$files"
+            exit 1
+          fi
 
       - name: go vet
         run: go vet ./...
@@ -51,8 +67,11 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     steps:
       - uses: actions/checkout@v5
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -60,5 +79,6 @@ jobs:
 
       - uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          # Версия закреплена, чтобы обновление линтера не ломало CI внезапно.
+          version: v2.16.0
           install-mode: goinstall
