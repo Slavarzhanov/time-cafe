@@ -15,28 +15,30 @@ DDL: точные колонки всегда смотри в миграциях
 `*.up.sql`, сортирует по имени и оборачивает каждый файл в транзакцию. Поэтому
 `BEGIN`/`COMMIT` внутри файла писать нельзя.
 
-`000001` отличается от `00002` только тем, без чего он не применится:
-добавлен `CREATE SCHEMA timecafeschema`, убраны `BEGIN/END` и `NOT VALID`,
-FK создаются идемпотентно, добавлены значения справочников. Всё остальное —
-один в один.
+`000001` отличается от `00002` тем, без чего он не применится: добавлен
+`CREATE SCHEMA timecafeschema`, убраны `BEGIN/END` и `NOT VALID`, FK создаются
+идемпотентно, добавлены значения справочников. Плюс правки задачи #13:
+`cards.card_number` — `text` + `UNIQUE`, `rooms.room_persons` — `NOT NULL`,
+`shifts.shift_end` — nullable (открытая смена), индексы по всем FK-колонкам,
+комментарии к денежным колонкам.
 
 ## 2. Таблицы (схема `timecafeschema`)
 
 | Объект | Назначение | Замечание |
 |---|---|---|
 | `discounts` | скидки | `discount_value_percent` 0…100 |
-| `cards` | карты | `card_number bigint`, скидка висит на карте |
+| `cards` | карты | `card_number text` (10 цифр), `UNIQUE`, скидка висит на карте |
 | `statuses` | статусы визита | `active`, `closed`, `canceled` |
-| `extraservices` | доп. услуги | цена в копейках |
-| `rooms` | комнаты | `room_price` без единицы тарификации |
+| `extraservices` | доп. услуги | `extraservice_price bigint` — копейки |
+| `rooms` | комнаты | `room_price bigint` — копейки; `room_persons NOT NULL > 0` |
 | `professions` | профессии | справочник |
 | `employees` | сотрудники | кадры, в систему не входят |
 | `roles` | роли | `admin`, `manager` |
 | `users` | учётные записи | `user_login`, `user_role_id`, `user_employee_id` |
-| `shifts` | смены | `shift_end NOT NULL` — открытую смену создать нельзя |
-| `visits` | визиты | `visit_status`, `visit_card`, `visit_final_cost` |
+| `shifts` | смены | `shift_end` nullable — открытая смена |
+| `visits` | визиты | `visit_final_cost bigint` — копейки; `visit_end > visit_start` |
 | `reservations` | брони | гость текстом, без статусов |
-| `visits_extraservices` | услуги в визите | `quantity`, `price_at_adding_moment` |
+| `visits_extraservices` | услуги в визите | `quantity > 0`, `price_at_adding_moment bigint` — копейки |
 
 ## 3. Справочники
 
@@ -55,9 +57,13 @@ FK создаются идемпотентно, добавлены значен�
 - Имена — как в `00002`: с префиксами (`user_login`, `visit_status`).
 - ID — `integer GENERATED ALWAYS AS IDENTITY` (по ТЗ нужен `BIGINT`, см. замечания).
 - Деньги — `BIGINT` в копейках (`room_price`, `extraservice_price`,
-  `visit_final_cost`, `visit_extraservice_price_at_adding_moment`).
+  `visit_final_cost`, `visit_extraservice_price_at_adding_moment`); в
+  миграции на этих колонках стоит `COMMENT ... 'копейки'`.
 - Время — `TIMESTAMPTZ`; хранение UTC.
-- `CHECK` — в `migrations/checks.sql`, не в `CREATE TABLE`.
+- `CHECK` — в `migrations/checks.sql`, не в `CREATE TABLE`;
+  накладываются командой `make checks` (идемпотентно).
+- Индексы — по всем FK-колонкам (`idx_<таблица>_<колонка>`);
+  `cards.card_number` — `UNIQUE`.
 - `down`-миграция удаляет таблицы в обратном порядке и саму схему.
 
 ## 5. Расхождения с ТЗ
@@ -65,6 +71,10 @@ FK создаются идемпотентно, добавлены значен�
 Модель `00002` отстаёт от ТЗ v2.0: нет сущности гостя, платежей, аудита и
 настроек, скидка на карте, цены без правил округления. Полный список с
 приоритетами — [`erd-remarks.md`](erd-remarks.md).
+
+В задаче #13 уже закрыты: индексы по FK-колонкам, CHECK-ограничения
+(`discounts`, цены, даты, `room_persons`, имена/логины), `card_number text`
+с `UNIQUE`, `shift_end` nullable, комментарии к денежным колонкам.
 
 ## 6. Как проверять
 

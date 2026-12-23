@@ -47,14 +47,14 @@ INSERT INTO discounts (discount_name, discount_value_percent)
 VALUES ('Постоянный гость', 10)
 ON CONFLICT (discount_name) DO NOTHING;
 
--- Карты: card_number — bigint, поэтому ведущие нули не сохраняются.
+-- Карты: card_number — text из 10 цифр, ведущие нули сохраняются.
 INSERT INTO cards (card_number, card_name, card_discount)
-SELECT 1, 'K-001', (SELECT discount_id FROM discounts WHERE discount_name = 'Постоянный гость')
-WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = 1);
+SELECT '0000000001', 'K-001', (SELECT discount_id FROM discounts WHERE discount_name = 'Постоянный гость')
+WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = '0000000001');
 
 INSERT INTO cards (card_number, card_name, card_discount)
-SELECT 2, 'K-002', NULL
-WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = 2);
+SELECT '0000000002', 'K-002', NULL
+WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = '0000000002');
 
 -- Комнаты: цена в копейках.
 INSERT INTO rooms (room_name, room_persons, room_price)
@@ -77,7 +77,7 @@ VALUES
     ('Принтер',         1000)
 ON CONFLICT (extraservice_name) DO NOTHING;
 
--- Смена: shift_end NOT NULL, поэтому демо-смена уже закрыта.
+-- Смена: демо-смена уже закрыта (shift_end заполнен).
 INSERT INTO shifts (shift_start, shift_end, shift_start_employee, shift_end_employee)
 SELECT now() - INTERVAL '5 hours', now() - INTERVAL '1 hour',
        (SELECT employee_id FROM employees WHERE employee_surname = 'Сменова'),
@@ -87,11 +87,11 @@ WHERE NOT EXISTS (SELECT 1 FROM shifts);
 -- Закрытый визит для демонстрации отчётов.
 INSERT INTO visits (visit_status, visit_card, visit_start, visit_end, visit_final_cost, visit_shift)
 SELECT (SELECT status_id FROM statuses WHERE status_name = 'closed'),
-       (SELECT card_id FROM cards WHERE card_number = 1),
+       (SELECT card_id FROM cards WHERE card_number = '0000000001'),
        now() - INTERVAL '3 hours', now() - INTERVAL '2 hours', 45000,
        (SELECT shift_id FROM shifts ORDER BY shift_id LIMIT 1)
 WHERE NOT EXISTS (
-    SELECT 1 FROM visits WHERE visit_card = (SELECT card_id FROM cards WHERE card_number = 1)
+    SELECT 1 FROM visits WHERE visit_card = (SELECT card_id FROM cards WHERE card_number = '0000000001')
 );
 
 INSERT INTO visits_extraservices
@@ -100,7 +100,7 @@ INSERT INTO visits_extraservices
 SELECT v.visit_id, e.extraservice_id, 1, e.extraservice_price
 FROM visits v
 JOIN extraservices e ON e.extraservice_name = 'Капучино'
-WHERE v.visit_card = (SELECT card_id FROM cards WHERE card_number = 1)
+WHERE v.visit_card = (SELECT card_id FROM cards WHERE card_number = '0000000001')
   AND NOT EXISTS (
       SELECT 1 FROM visits_extraservices x
       WHERE x.visit_extraservice_visit = v.visit_id

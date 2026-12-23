@@ -11,6 +11,14 @@
 --   * добавлены значения справочников statuses/roles/professions, без которых
 --     FK NOT NULL не дают вставить ни визит, ни учётную запись.
 --
+-- В рамках задачи #13 (индексы, CHECK, деньги и время):
+--   * cards.card_number — text (сохраняет ведущие нули) + UNIQUE;
+--   * rooms.room_persons — NOT NULL;
+--   * shifts.shift_end — nullable (открытая смена);
+--   * все FK-колонки получили индексы (PostgreSQL не создаёт их сам);
+--   * денежные колонки — BIGINT в копейках, с комментариями;
+--   * временные колонки — TIMESTAMPTZ (UTC).
+--
 -- CHECK-ограничения — отдельным идемпотентным файлом migrations/checks.sql.
 -- Что ещё стоит поправить в самой модели — docs/knowledge/erd-remarks.md.
 
@@ -33,7 +41,7 @@ COMMENT ON TABLE timecafeschema.discounts
 CREATE TABLE IF NOT EXISTS timecafeschema.cards
 (
     card_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
-    card_number bigint NOT NULL,
+    card_number text NOT NULL,
     card_name text NOT NULL,
     card_discount integer,
     PRIMARY KEY (card_id)
@@ -64,7 +72,7 @@ CREATE TABLE IF NOT EXISTS timecafeschema.rooms
 (
     room_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
     room_name text NOT NULL,
-    room_persons integer,
+    room_persons integer NOT NULL,
     room_price bigint NOT NULL,
     PRIMARY KEY (room_id),
     CONSTRAINT room_name_uq UNIQUE (room_name)
@@ -122,7 +130,7 @@ CREATE TABLE IF NOT EXISTS timecafeschema.shifts
 (
     shift_id integer NOT NULL GENERATED ALWAYS AS IDENTITY,
     shift_start timestamp with time zone NOT NULL,
-    shift_end timestamp with time zone NOT NULL,
+    shift_end timestamp with time zone,
     shift_start_employee integer,
     shift_end_employee integer,
     PRIMARY KEY (shift_id)
@@ -163,6 +171,21 @@ CREATE TABLE IF NOT EXISTS timecafeschema.visits_extraservices
     visit_extraservice_employee integer,
     PRIMARY KEY (visit_extraservice_id)
 );
+
+-- Уникальность и NOT NULL для уже существующей базы ---------------------------
+
+ALTER TABLE IF EXISTS timecafeschema.cards
+    ALTER COLUMN card_number TYPE text USING card_number::text;
+ALTER TABLE IF EXISTS timecafeschema.cards
+    DROP CONSTRAINT IF EXISTS card_number_uq;
+ALTER TABLE IF EXISTS timecafeschema.cards
+    ADD CONSTRAINT card_number_uq UNIQUE (card_number);
+
+ALTER TABLE IF EXISTS timecafeschema.rooms
+    ALTER COLUMN room_persons SET NOT NULL;
+
+ALTER TABLE IF EXISTS timecafeschema.shifts
+    ALTER COLUMN shift_end DROP NOT NULL;
 
 -- Внешние ключи ----------------------------------------------------------------
 
@@ -288,6 +311,68 @@ ALTER TABLE IF EXISTS timecafeschema.visits_extraservices
     REFERENCES timecafeschema.employees (employee_id) MATCH SIMPLE
     ON UPDATE NO ACTION
     ON DELETE NO ACTION;
+
+-- Индексы по FK-колонкам --------------------------------------------------------
+-- PostgreSQL не создаёт индексы на дочерние колонки FK автоматически.
+
+CREATE INDEX IF NOT EXISTS idx_cards_card_discount
+    ON timecafeschema.cards (card_discount);
+
+CREATE INDEX IF NOT EXISTS idx_employees_employee_profession
+    ON timecafeschema.employees (employee_profession);
+
+CREATE INDEX IF NOT EXISTS idx_shifts_shift_start_employee
+    ON timecafeschema.shifts (shift_start_employee);
+
+CREATE INDEX IF NOT EXISTS idx_shifts_shift_end_employee
+    ON timecafeschema.shifts (shift_end_employee);
+
+CREATE INDEX IF NOT EXISTS idx_users_user_employee_id
+    ON timecafeschema.users (user_employee_id);
+
+CREATE INDEX IF NOT EXISTS idx_users_user_role_id
+    ON timecafeschema.users (user_role_id);
+
+CREATE INDEX IF NOT EXISTS idx_visits_visit_status
+    ON timecafeschema.visits (visit_status);
+
+CREATE INDEX IF NOT EXISTS idx_visits_visit_card
+    ON timecafeschema.visits (visit_card);
+
+CREATE INDEX IF NOT EXISTS idx_visits_visit_shift
+    ON timecafeschema.visits (visit_shift);
+
+CREATE INDEX IF NOT EXISTS idx_visits_visit_reservation
+    ON timecafeschema.visits (visit_reservation);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_reservation_room
+    ON timecafeschema.reservations (reservation_room);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_reservation_employee_accept
+    ON timecafeschema.reservations (reservation_employee_accept);
+
+CREATE INDEX IF NOT EXISTS idx_visits_extraservices_visit
+    ON timecafeschema.visits_extraservices (visit_extraservice_visit);
+
+CREATE INDEX IF NOT EXISTS idx_visits_extraservices_service
+    ON timecafeschema.visits_extraservices (visit_extraservice_extraservice);
+
+CREATE INDEX IF NOT EXISTS idx_visits_extraservices_employee
+    ON timecafeschema.visits_extraservices (visit_extraservice_employee);
+
+-- Денежные колонки: единица измерения — копейки (BIGINT) ------------------------
+
+COMMENT ON COLUMN timecafeschema.extraservices.extraservice_price
+    IS 'Цена услуги в копейках (BIGINT)';
+
+COMMENT ON COLUMN timecafeschema.rooms.room_price
+    IS 'Цена комнаты в копейках (BIGINT)';
+
+COMMENT ON COLUMN timecafeschema.visits.visit_final_cost
+    IS 'Итоговая стоимость визита в копейках (BIGINT)';
+
+COMMENT ON COLUMN timecafeschema.visits_extraservices.visit_extraservice_price_at_adding_moment
+    IS 'Цена услуги на момент добавления в копейках (BIGINT)';
 
 -- Значения справочников --------------------------------------------------------
 -- Без них FK NOT NULL не дают создать ни визит, ни учётную запись.

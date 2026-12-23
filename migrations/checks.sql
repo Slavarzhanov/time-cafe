@@ -42,7 +42,7 @@ ALTER TABLE timecafeschema.professions
 ALTER TABLE timecafeschema.cards
     DROP CONSTRAINT IF EXISTS cards_number_ck,
     ADD  CONSTRAINT cards_number_ck
-        CHECK (card_number > 0);
+        CHECK (card_number ~ '^[0-9]{10}$');
 
 -- Услуги --------------------------------------------------------------------
 
@@ -65,7 +65,7 @@ ALTER TABLE timecafeschema.rooms
         CHECK (room_price > 0),
     DROP CONSTRAINT IF EXISTS rooms_persons_ck,
     ADD  CONSTRAINT rooms_persons_ck
-        CHECK (room_persons IS NULL OR room_persons > 0);
+        CHECK (room_persons > 0);
 
 -- Сотрудники ----------------------------------------------------------------
 
@@ -93,7 +93,7 @@ ALTER TABLE timecafeschema.shifts
 ALTER TABLE timecafeschema.visits
     DROP CONSTRAINT IF EXISTS visits_period_ck,
     ADD  CONSTRAINT visits_period_ck
-        CHECK (visit_end IS NULL OR visit_end >= visit_start),
+        CHECK (visit_end IS NULL OR visit_end > visit_start),
     DROP CONSTRAINT IF EXISTS visits_cost_ck,
     ADD  CONSTRAINT visits_cost_ck
         CHECK (visit_final_cost IS NULL OR visit_final_cost >= 0);
