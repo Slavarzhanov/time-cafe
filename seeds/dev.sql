@@ -1,46 +1,109 @@
 -- Демонстрационные данные для разработки. Не является миграцией.
 -- Запуск: make seed (требуется psql в PATH).
+-- Схема: timecafeschema (модель 00002).
 --
 -- Пароль всех пользователей: admin123 (bcrypt, cost 10).
 -- Хеш перегенерируется командой: go run ./cmd/hashpw -password admin123
+--
+-- Скрипт идемпотентен: повторный запуск не создаёт дублей.
 
 BEGIN;
 
-INSERT INTO users (login, password_hash, full_name, role)
+SET LOCAL search_path TO timecafeschema;
+
+-- Сотрудники: учётная запись обязана ссылаться на сотрудника.
+INSERT INTO employees (employee_surname, employee_name, employee_patronymic, employee_profession)
+SELECT 'Администратов', 'Александр', 'Сергеевич',
+       (SELECT profession_id FROM professions WHERE profession_name = 'Управляющий')
+WHERE NOT EXISTS (
+    SELECT 1 FROM employees
+    WHERE employee_surname = 'Администратов' AND employee_name = 'Александр'
+);
+
+INSERT INTO employees (employee_surname, employee_name, employee_patronymic, employee_profession)
+SELECT 'Сменова', 'Мария', 'Ивановна',
+       (SELECT profession_id FROM professions WHERE profession_name = 'Администратор')
+WHERE NOT EXISTS (
+    SELECT 1 FROM employees
+    WHERE employee_surname = 'Сменова' AND employee_name = 'Мария'
+);
+
+INSERT INTO users (user_login, user_password_hash, user_is_active, user_employee_id, user_role_id)
 VALUES
-    ('admin',   '$2a$10$bVKJ1xQs1gZ.ce1.5GeR0erqhuIaUROYWTDdxGd4wQfDIvZcOXn2a', 'Администратор', 'admin'),
-    ('manager', '$2a$10$bVKJ1xQs1gZ.ce1.5GeR0erqhuIaUROYWTDdxGd4wQfDIvZcOXn2a', 'Смена 1', 'manager')
-ON CONFLICT (login) DO NOTHING;
+    ('admin',
+     '$2a$10$bVKJ1xQs1gZ.ce1.5GeR0erqhuIaUROYWTDdxGd4wQfDIvZcOXn2a',
+     TRUE,
+     (SELECT employee_id FROM employees WHERE employee_surname = 'Администратов' AND employee_name = 'Александр'),
+     (SELECT role_id FROM roles WHERE role_name = 'admin')),
+    ('manager',
+     '$2a$10$bVKJ1xQs1gZ.ce1.5GeR0erqhuIaUROYWTDdxGd4wQfDIvZcOXn2a',
+     TRUE,
+     (SELECT employee_id FROM employees WHERE employee_surname = 'Сменова' AND employee_name = 'Мария'),
+     (SELECT role_id FROM roles WHERE role_name = 'manager'))
+ON CONFLICT (user_login) DO NOTHING;
 
-INSERT INTO tariffs (name, billing_type, price, min_minutes, rounding_minutes)
+-- Скидка (в модели 00002 висит на карте).
+INSERT INTO discounts (discount_name, discount_value_percent)
+VALUES ('Постоянный гость', 10)
+ON CONFLICT (discount_name) DO NOTHING;
+
+-- Карты: card_number — text из 10 цифр, ведущие нули сохраняются.
+INSERT INTO cards (card_number, card_name, card_discount)
+SELECT '0000000001', 'K-001', (SELECT discount_id FROM discounts WHERE discount_name = 'Постоянный гость')
+WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = '0000000001');
+
+INSERT INTO cards (card_number, card_name, card_discount)
+SELECT '0000000002', 'K-002', NULL
+WHERE NOT EXISTS (SELECT 1 FROM cards WHERE card_number = '0000000002');
+
+-- Комнаты: цена в копейках.
+INSERT INTO rooms (room_name, room_persons, room_price)
 VALUES
-    ('Стандарт',   'per_minute', 300, 30, 1),
-    ('Час',        'per_hour',   15000, 60, 60),
-    ('Дневной',    'per_hour',   12000, 240, 60);
+    ('Зал',          20, 30000),
+    ('Переговорная',  6, 60000),
+    ('Игровая',       4, 45000)
+ON CONFLICT (room_name) DO NOTHING;
 
-INSERT INTO services (name, category, price, unit)
+-- Услуги: цена в копейках.
+INSERT INTO extraservices (extraservice_name, extraservice_price)
 VALUES
-    ('Кофе американо',   'drinks', 15000, 'шт'),
-    ('Капучино',         'drinks', 18000, 'шт'),
-    ('Чай',              'drinks', 12000, 'шт'),
-    ('Пицца Маргарита',  'food',   45000, 'шт'),
-    ('Сэндвич',          'food',   30000, 'шт'),
-    ('Настольная игра',  'games',  20000, 'шт'),
-    ('PlayStation',      'games',  30000, 'час'),
-    ('Принтер',          'other',  1000,  'шт');
+    ('Кофе американо',  15000),
+    ('Капучино',        18000),
+    ('Чай',             12000),
+    ('Пицца Маргарита', 45000),
+    ('Сэндвич',         30000),
+    ('Настольная игра', 20000),
+    ('PlayStation',     30000),
+    ('Принтер',         1000)
+ON CONFLICT (extraservice_name) DO NOTHING;
 
-INSERT INTO guests (full_name, phone)
-VALUES
-    ('Иван Петров',    '+7 900 000-00-01'),
-    ('Мария Сидорова', '+7 900 000-00-02');
+-- Смена: демо-смена уже закрыта (shift_end заполнен).
+INSERT INTO shifts (shift_start, shift_end, shift_start_employee, shift_end_employee)
+SELECT now() - INTERVAL '5 hours', now() - INTERVAL '1 hour',
+       (SELECT employee_id FROM employees WHERE employee_surname = 'Сменова'),
+       (SELECT employee_id FROM employees WHERE employee_surname = 'Сменова')
+WHERE NOT EXISTS (SELECT 1 FROM shifts);
 
-INSERT INTO cards (uid, guest_id)
-SELECT '0000000001', id FROM guests WHERE full_name = 'Иван Петров';
-INSERT INTO cards (uid, guest_id)
-SELECT '0000000002', id FROM guests WHERE full_name = 'Мария Сидорова';
+-- Закрытый визит для демонстрации отчётов.
+INSERT INTO visits (visit_status, visit_card, visit_start, visit_end, visit_final_cost, visit_shift)
+SELECT (SELECT status_id FROM statuses WHERE status_name = 'closed'),
+       (SELECT card_id FROM cards WHERE card_number = '0000000001'),
+       now() - INTERVAL '3 hours', now() - INTERVAL '2 hours', 45000,
+       (SELECT shift_id FROM shifts ORDER BY shift_id LIMIT 1)
+WHERE NOT EXISTS (
+    SELECT 1 FROM visits WHERE visit_card = (SELECT card_id FROM cards WHERE card_number = '0000000001')
+);
 
-INSERT INTO transactions (card_id, type, amount, method, comment)
-SELECT id, 'deposit', 100000, 'cash', 'Стартовый депозит'
-FROM cards WHERE uid IN ('0000000001', '0000000002');
+INSERT INTO visits_extraservices
+    (visit_extraservice_visit, visit_extraservice_extraservice,
+     visit_extraservice_quantity, visit_extraservice_price_at_adding_moment)
+SELECT v.visit_id, e.extraservice_id, 1, e.extraservice_price
+FROM visits v
+JOIN extraservices e ON e.extraservice_name = 'Капучино'
+WHERE v.visit_card = (SELECT card_id FROM cards WHERE card_number = '0000000001')
+  AND NOT EXISTS (
+      SELECT 1 FROM visits_extraservices x
+      WHERE x.visit_extraservice_visit = v.visit_id
+  );
 
 COMMIT;
