@@ -15,6 +15,8 @@
 - PostgreSQL 16+ (проверено на 18)
 - `psql` / `createdb` в `PATH` — на Windows лежат в
   `C:\Program Files\PostgreSQL\18\bin`
+- `golangci-lint` v2.16 (необязательно, только для `make lint`; в CI
+  запускается автоматически)
 
 ## Быстрый старт
 
@@ -45,6 +47,8 @@ psql "postgres://postgres:ПАРОЛЬ@localhost:5432/timecafe?sslmode=disable" 
 | `make build` | сборка в `bin/timecafe.exe` |
 | `make test` | тесты |
 | `make vet` | `go vet` |
+| `make fmt` | форматирование `gofmt -w .` |
+| `make lint` | `golangci-lint run` (конфиг в `.golangci.yml`) |
 | `make migrate` | только миграции |
 | `make seed` | демо-данные |
 
@@ -52,6 +56,9 @@ psql "postgres://postgres:ПАРОЛЬ@localhost:5432/timecafe?sslmode=disable" 
 `go test ./...`.
 
 ## Структура
+
+Подробный разбор каждой папки (за что отвечает и какой код туда писать) —
+в [README.structure.md](README.structure.md).
 
 ```
 cmd/
