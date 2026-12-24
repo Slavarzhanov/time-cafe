@@ -1,7 +1,5 @@
 # Тайм-кафе — веб-приложение
 
-[![CI](https://github.com/Slavarzhanov/time-cafe/actions/workflows/ci.yml/badge.svg)](https://github.com/Slavarzhanov/time-cafe/actions/workflows/ci.yml)
-
 Дипломный проект: веб-приложение для тайм-кафе с учётом времени по картам
 и записью дополнительных услуг.
 

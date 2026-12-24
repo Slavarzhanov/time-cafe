@@ -16,7 +16,6 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
 
     services:
       postgres:
@@ -38,20 +37,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
-
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
 
       - name: gofmt
-        run: |
-          files="$(gofmt -l .)"
-          if [ -n "$files" ]; then
-            echo "Файлы не отформатированы. Запустите: make fmt"
-            echo "$files"
-            exit 1
-          fi
+        run: test -z "$(gofmt -l .)"
 
       - name: go vet
         run: go vet ./...
@@ -67,11 +59,9 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v5
-
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
