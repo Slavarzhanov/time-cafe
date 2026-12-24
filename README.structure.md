@@ -37,6 +37,7 @@ time-cafe/
 ├── .github/workflows/       # конфигурация CI (GitHub Actions)
 ├── Makefile                 # команды разработчика
 ├── .env.example             # пример переменных окружения
+├── .golangci.yml            # настройки линтера golangci-lint
 ├── go.mod / go.sum          # зависимости модуля
 ├── README.md                # запуск и обзор проекта
 └── README.structure.md      # этот файл
@@ -292,7 +293,7 @@ handler := server.New(pool, visits)
 **Что уже есть (`workflows/ci.yml`):** запускается на push в `main` / `develop` и на pull request; две задачи:
 
 - `build` — поднимает сервис PostgreSQL 16, проверяет `gofmt`, `go vet`, `go build ./...`, применяет миграции (`go run ./cmd/migrate`), гоняет `go test ./... -race -count=1`;
-- `lint` — `golangci-lint`.
+- `lint` — `golangci-lint` (версия закреплена `v2.16.0`, набор линтеров — в `.golangci.yml`).
 
 **Что писать сюда:**
 
@@ -311,6 +312,7 @@ handler := server.New(pool, visits)
 | `go.mod`, `go.sum` | Имя модуля `github.com/Slavarzhanov/timecafe`, версия Go, зависимости (`pgx/v5`, `x/crypto`) | Не править руками: `go get ...`, `go mod tidy` |
 | `Makefile` | Короткие команды: `run`, `build`, `test`, `vet`, `fmt`, `tidy`, `lint`, `db-create`, `migrate`, `seed` | Новую команду добавлять сюда же, чтобы она была и локально, и в CI |
 | `.env.example` | Шаблон переменных окружения (`APP_ENV`, `APP_ADDR`, `DATABASE_URL`, `MIGRATE_ON_START`) | При добавлении настройки в `internal/config` дописать переменную сюда; реальный `.env` в git не попадает |
+| `.golangci.yml` | Конфигурация `golangci-lint` (схема v2, набор `standard`) — общая для `make lint` и CI | Менять набор линтеров здесь, а не аргументами в `ci.yml` |
 | `.gitignore` | Исключения: `bin/`, `*.exe`, `.env`, `coverage.html`, IDE-папки, `tmp/` | Добавлять сгенерированные артефакты |
 | `README.md` | Запуск, команды, соглашения, обзор проекта | Обновлять при изменении способа запуска |
 | `README` | Краткая заметка о проекте (файл без расширения) | Можно дополнить или удалить, если не нужен |
